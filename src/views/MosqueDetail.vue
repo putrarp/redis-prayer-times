@@ -5,6 +5,13 @@
         <img class="mosque-logo" src="@/assets/mosque-logo.png" alt="Mosque Logo" />
       </div>
       <div class="title">PRAYER TIMES</div>
+      <div class="next-prayer-row" v-if="upcomingPrayer">
+        <!--<img :src="prayers.find(p => p.name === upcomingPrayer).icon" class="next-prayer-icon" :alt="`${upcomingPrayer} icon`" />-->
+        <div class="next-prayer-text">
+          <div class="name">{{ upcomingPrayer }} begins in</div>
+          <div class="time">{{ countdown }}</div>
+        </div>
+      </div>
 
       <div
         v-for="(prayer, index) in prayers"
@@ -47,6 +54,9 @@ export default {
       hijriDate: "",
       prayers: [],
       upcomingPrayer: "",
+      countdown: "",
+      nextPrayerTime: null,
+      timerId: null,
       mosqueData: {
         mosque_name: "Loading...",
         address: "",
@@ -72,6 +82,11 @@ export default {
       day: "numeric",
     });
   },
+  beforeUnmount() {
+    if (this.timerId) {
+      clearInterval(this.timerId);
+    }
+  },
   methods: {
     fetchPrayerTimes(lat, lon) {
       fetch(`https://api.aladhan.com/v1/timings?latitude=${lat}&longitude=${lon}&method=20`)
@@ -89,27 +104,95 @@ export default {
             { name: "ISHA", time: t.Isha, icon: "https://img.icons8.com/ios/50/bright-moon.png" },
           ];
 
-          const nowTime = new Date();
-          const formatTime = (timeStr) => {
-            const [h, m] = timeStr.split(":");
-            const date = new Date();
-            date.setHours(parseInt(h), parseInt(m), 0, 0);
-            return date;
-          };
-
-          let found = false;
-          for (let i = 0; i < this.prayers.length; i++) {
-            const prayerTime = formatTime(this.prayers[i].time);
-            if (nowTime < prayerTime) {
-              this.upcomingPrayer = this.prayers[i].name;
-              found = true;
-              break;
-            }
-          }
-          if (!found && this.prayers.length > 0) {
-            this.upcomingPrayer = this.prayers[1].name;
-          }
+          this.determineUpcomingPrayer();
         });
+    },
+    determineUpcomingPrayer() {
+      if (!this.prayers.length) {
+        return;
+      }
+
+      const now = new Date();
+      let upcomingIndex = -1;
+      let upcomingTime = null;
+
+      for (let i = 0; i < this.prayers.length; i++) {
+        const prayerTime = this.parsePrayerTime(this.prayers[i].time);
+        if (prayerTime && prayerTime > now) {
+          upcomingIndex = i;
+          upcomingTime = prayerTime;
+          break;
+        }
+      }
+
+      if (upcomingIndex === -1) {
+        const fallbackIndex = this.prayers.findIndex((prayer) => prayer.name === "FAJR");
+        upcomingIndex = fallbackIndex !== -1 ? fallbackIndex : 0;
+        upcomingTime = this.parsePrayerTime(this.prayers[upcomingIndex].time);
+        if (upcomingTime) {
+          upcomingTime.setDate(upcomingTime.getDate() + 1);
+        }
+      }
+
+      if (!upcomingTime) {
+        this.countdown = "";
+        return;
+      }
+
+      this.upcomingPrayer = this.prayers[upcomingIndex].name;
+      this.nextPrayerTime = upcomingTime;
+      this.startCountdown();
+    },
+    startCountdown() {
+      if (!this.nextPrayerTime) {
+        this.countdown = "";
+        return;
+      }
+
+      if (this.timerId) {
+        clearInterval(this.timerId);
+      }
+
+      const updateCountdown = () => {
+        const now = new Date();
+        const diff = this.nextPrayerTime - now;
+
+        if (diff <= 0) {
+          this.countdown = "00:00:00";
+          clearInterval(this.timerId);
+          this.timerId = null;
+          this.determineUpcomingPrayer();
+          return;
+        }
+
+        const totalSeconds = Math.floor(diff / 1000);
+        const hours = Math.floor(totalSeconds / 3600);
+        const minutes = Math.floor((totalSeconds % 3600) / 60);
+        const seconds = totalSeconds % 60;
+
+        const hourText = hours === 1 ? "Hour" : "Hours";
+        const minuteText = minutes === 1 ? "Minute" : "Minutes";
+        const secondText = seconds === 1 ? "Second" : "Seconds";
+        this.countdown = `${hours.toString().padStart(2, "0")} ${hourText} ${minutes.toString().padStart(2, "0")} ${minuteText} ${seconds.toString().padStart(2, "0")} ${secondText}`;
+      };
+
+      updateCountdown();
+      this.timerId = setInterval(updateCountdown, 1000);
+    },
+    parsePrayerTime(timeStr) {
+      if (!timeStr) {
+        return null;
+      }
+
+      const match = timeStr.match(/(\d{1,2})\s*:\s*(\d{2})/);
+      if (!match) {
+        return null;
+      }
+
+      const [, hours, minutes] = match;
+      const date = new Date();
+      date.setHours(parseInt(hours, 10), parseInt(minutes, 10), 0, 0);
+      return date;
     },
     fetchHijriDate() {
       // Already handled inside fetchPrayerTimes
@@ -137,6 +220,8 @@ export default {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  border-radius: 0 10px 10px 0;
+  z-index: 2;
 }
 
 .logo {
@@ -154,6 +239,39 @@ export default {
   font-weight: bold;
   color: #0a5f2e;
   margin-bottom: 30px;
+}
+
+.next-prayer-row {
+  display: flex;
+  align-items: center;
+  background: linear-gradient(to right, #1a5200, #a0d468);
+  padding: 12px 16px;
+  border-radius: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 15px;
+}
+
+.next-prayer-icon {
+  width: 48px;
+  height: 48px;
+  margin-right: 12px;
+}
+
+.next-prayer-text {
+  color: #fff;
+}
+
+.next-prayer-text .name {
+  font-weight: bold;
+  font-size: 36px; /* Adjusted for better visibility 16*/
+  line-height: 1.1;
+}
+
+.next-prayer-text .time {
+  font-weight: bold;
+  font-size: 31px; /* Adjusted for better visibility 14*/
+  line-height: 1.1;
 }
 
 .prayer-row {
@@ -200,6 +318,8 @@ export default {
   position: relative;
   /* padding kept small; header/mihrabs are absolutely positioned */
   padding: 0;
+  z-index: 1;
+  margin-left: -10px; /* Overlap slightly with left panel */
 }
 
 /* Top-right city/date */
@@ -267,3 +387,4 @@ export default {
   width: 30px;
 }
 </style>
+
