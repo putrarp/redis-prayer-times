@@ -214,23 +214,35 @@ export default {
       const now = new Date();
       let upcomingIndex = -1;
       let upcomingTime = null;
+      let lastPrayerTime = null;
+      let lastPrayerIndex = null;
 
       for (let i = 0; i < this.prayers.length; i++) {
-        const prayerTime = this.parsePrayerTime(this.prayers[i].time);
-        if (prayerTime && prayerTime > now) {
+        const parsedPrayerTime = this.parsePrayerTime(this.prayers[i].time, lastPrayerTime);
+        if (!parsedPrayerTime) {
+          continue;
+        }
+
+        if (parsedPrayerTime > now) {
           upcomingIndex = i;
-          upcomingTime = prayerTime;
+          upcomingTime = parsedPrayerTime;
           break;
         }
+
+        lastPrayerTime = parsedPrayerTime;
+        lastPrayerIndex = i;
       }
+
+      let usedFallback = false;
 
       if (upcomingIndex === -1) {
         const fallbackIndex = this.prayers.findIndex((prayer) => prayer.name === "FAJR");
         upcomingIndex = fallbackIndex !== -1 ? fallbackIndex : 0;
-        upcomingTime = this.parsePrayerTime(this.prayers[upcomingIndex].time);
-        if (upcomingTime) {
-          upcomingTime.setDate(upcomingTime.getDate() + 1);
-        }
+        upcomingTime = this.parsePrayerTime(
+          this.prayers[upcomingIndex].time,
+          lastPrayerTime || now
+        );
+        usedFallback = true;
       }
 
       if (!upcomingTime) {
@@ -240,8 +252,13 @@ export default {
         return;
       }
 
-      const previousIndex = (upcomingIndex - 1 + this.prayers.length) % this.prayers.length;
-      this.currentPrayer = this.prayers[previousIndex].name;
+      const previousIndex =
+        usedFallback && lastPrayerIndex !== null
+          ? lastPrayerIndex
+          : (upcomingIndex - 1 + this.prayers.length) % this.prayers.length;
+
+      const currentPrayerEntry = this.prayers[previousIndex];
+      this.currentPrayer = currentPrayerEntry ? currentPrayerEntry.name : "";
       this.upcomingPrayer = this.prayers[upcomingIndex].name;
       this.nextPrayerTime = upcomingTime;
       this.prayerWindowMs = this.calculatePrayerWindow(upcomingIndex, upcomingTime);
@@ -346,7 +363,7 @@ export default {
       const windowMs = upcomingTime - previousTime;
       return windowMs > 0 ? windowMs : null;
     },
-    parsePrayerTime(timeStr) {
+    parsePrayerTime(timeStr, previousTime = null) {
       if (!timeStr) {
         return null;
       }
@@ -359,6 +376,14 @@ export default {
       const [, hours, minutes] = match;
       const date = new Date();
       date.setHours(parseInt(hours, 10), parseInt(minutes, 10), 0, 0);
+
+      if (previousTime instanceof Date && !Number.isNaN(previousTime.getTime())) {
+        date.setFullYear(previousTime.getFullYear(), previousTime.getMonth(), previousTime.getDate());
+        if (date <= previousTime) {
+          date.setDate(date.getDate() + 1);
+        }
+      }
+
       return date;
     },
     fetchHijriDate() {
